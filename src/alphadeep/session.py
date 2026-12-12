@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from typing_extensions import Self
 
+from .adapter import Adapter, AsyncAdapter
 from .exceptions import AlphaDeepError, AlphaDeepJobTimeoutError
 
 if TYPE_CHECKING:
@@ -415,6 +416,19 @@ class AsyncSession:
 
     # --- Fine-Tuning, Evaluation, Deployment & Real-Time Prediction ---
 
+    def adapter(self, lora_name: str = "zero_adapter", task_type: str = "object-detection") -> AsyncAdapter:
+        """Create an `AsyncAdapter` handle for a base or existing LoRA adapter.
+
+        Args:
+            lora_name: Adapter name (e.g., `"zero_adapter"` or `"signs_v1"`).
+            task_type: Task type (`"object-detection"`, `"classification"`,
+                `"segmentation"`, `"ocr"`, `"captioning"`, or `"text-sft"`).
+
+        Returns:
+            An `AsyncAdapter` bound to this session, `lora_name`, and `task_type`.
+        """
+        return AsyncAdapter(self, lora_name=lora_name, task_type=task_type)
+
     async def finetune(
         self,
         *,
@@ -428,8 +442,8 @@ class AsyncSession:
         timeout: int = 900,
         on_progress: ProgressCallback | None = None,
         **extra: Any,
-    ) -> Any:
-        """Trigger a LoRA fine-tuning job on the session's dataset and annotations.
+    ) -> AsyncAdapter:
+        """Trigger a LoRA fine-tuning job and return an `AsyncAdapter` handle.
 
         Args:
             lora_name: Unique adapter name (lowercase + underscores; never reuse names
@@ -447,7 +461,8 @@ class AsyncSession:
             **extra: Additional hyperparameters (`lora_rank`, `lora_alpha`, `max_seq_len`).
 
         Returns:
-            Job initiation response (`job_id`, `status`), or final job result if `wait=True`.
+            An `AsyncAdapter` handle bound to `(session, lora_name, task_type)` with
+            the underlying job dict in `.job` (also supports `res["status"]` access).
         """
         args: dict[str, Any] = {
             "lora_name": lora_name,
@@ -460,13 +475,14 @@ class AsyncSession:
             args["epochs"] = epochs
         if lr is not None:
             args["lr"] = lr
-        return await self._dispatch_and_maybe_wait(
+        job = await self._dispatch_and_maybe_wait(
             "finetuning",
             args,
             wait=wait,
             timeout=timeout,
             on_progress=on_progress,
         )
+        return AsyncAdapter(self, lora_name=lora_name, task_type=task_type, job=job if isinstance(job, dict) else {})
 
     async def evaluate(
         self,
@@ -796,9 +812,14 @@ class Session:
         """Trigger instance segmentation on session images. See `AsyncSession.segment`."""
         return self._client._run(self._async.segment(classes, **kwargs))
 
-    def finetune(self, *, lora_name: str, task_type: str, **kwargs: Any) -> Any:
-        """Trigger a LoRA fine-tuning job. See `AsyncSession.finetune`."""
-        return self._client._run(self._async.finetune(lora_name=lora_name, task_type=task_type, **kwargs))
+    def adapter(self, lora_name: str = "zero_adapter", task_type: str = "object-detection") -> Adapter:
+        """Create an `Adapter` handle for a base or existing LoRA adapter. See `AsyncSession.adapter`."""
+        return Adapter(self, self._async.adapter(lora_name=lora_name, task_type=task_type))
+
+    def finetune(self, *, lora_name: str, task_type: str, **kwargs: Any) -> Adapter:
+        """Trigger a LoRA fine-tuning job and return an `Adapter` handle. See `AsyncSession.finetune`."""
+        async_adapter = self._client._run(self._async.finetune(lora_name=lora_name, task_type=task_type, **kwargs))
+        return Adapter(self, async_adapter)
 
     def evaluate(self, *, task_type: str, lora_name: str = "zero_adapter", **kwargs: Any) -> Any:
         """Evaluate a model adapter against ground-truth labels. See `AsyncSession.evaluate`."""

@@ -1,5 +1,6 @@
 """Official AlphaDeep Python SDK and CLI."""
 
+from .adapter import Adapter, AsyncAdapter
 from .client import AlphaDeepClient, AsyncAlphaDeepClient
 from .exceptions import (
     AlphaDeepAuthError,
@@ -10,15 +11,17 @@ from .exceptions import (
 )
 from .session import AsyncSession, Session
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"
 
 __all__ = [
+    "Adapter",
     "AlphaDeepAuthError",
     "AlphaDeepClient",
     "AlphaDeepError",
     "AlphaDeepJobTimeoutError",
     "AlphaDeepQuotaError",
     "AlphaDeepToolError",
+    "AsyncAdapter",
     "AsyncAlphaDeepClient",
     "AsyncSession",
     "Session",

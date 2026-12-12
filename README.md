@@ -63,15 +63,15 @@ with client.create_session("Civic Infra Detector", modality="vision") as s:
     # 1. Baseline zero-shot evaluation
     base = s.evaluate(lora_name="zero_adapter", task_type="object-detection", wait=True)
 
-    # 2. Fine-tune custom LoRA adapter
-    s.finetune(lora_name="civic_infra_v1", task_type="object-detection", epochs=4, lr=0.02, wait=True)
+    # 2. Fine-tune custom LoRA adapter -> returns a stateful Adapter handle
+    model = s.finetune(lora_name="civic_infra_v1", task_type="object-detection", epochs=4, lr=0.02, wait=True)
 
-    # 3. Post-training evaluation & deployment
-    lora = s.evaluate(lora_name="civic_infra_v1", task_type="object-detection", wait=True)
-    s.deploy(lora_name="civic_infra_v1", task_type="object-detection")
+    # 3. Post-training evaluation & deployment (no need to repeat lora_name or task_type!)
+    lora = model.evaluate(wait=True)
+    model.deploy()
 
     # 4. Real-time prediction on a local image
-    pred = s.predict("./test_sign.jpg", lora_name="civic_infra_v1", classes=["stop", "bus stop"])
+    pred = model.predict("./test_sign.jpg", classes=["stop", "bus stop"])
     print("Base mAP@50:", base["metadata"]["primaryValue"], "-> LoRA:", lora["metadata"]["primaryValue"])
     print("Prediction:", pred)
 ```
@@ -89,9 +89,9 @@ with client.create_session("Pothole Segmentation", modality="vision") as s:
     s.upload("./road_inspection_dataset/")  # fast multipart upload via /api/v1/sessions/:id/upload
     s.holdout(ratio=0.2, seed=42)
 
-    s.finetune(lora_name="pothole_seg_v1", task_type="segmentation", epochs=4, wait=True)
-    eval_res = s.evaluate(lora_name="pothole_seg_v1", task_type="segmentation", classes=["pothole"], wait=True)
-    masks = s.segment(["pothole"], lora_name="pothole_seg_v1", target_set="holdout", wait=True)
+    model = s.finetune(lora_name="pothole_seg_v1", task_type="segmentation", epochs=4, wait=True)
+    eval_res = model.evaluate(classes=["pothole"], wait=True)
+    masks = model.segment(["pothole"], target_set="holdout", wait=True)
     print("Holdout mIoU / mAP@50:", eval_res["metadata"])
 ```
 
@@ -109,9 +109,9 @@ with client.create_session("Invoice OCR", modality="vision") as s:
     s.holdout(ratio=0.2, seed=42)
 
     base = s.evaluate(lora_name="zero_adapter", task_type="ocr", wait=True)
-    s.finetune(lora_name="invoice_ocr_v1", task_type="ocr", epochs=4, wait=True)
-    lora = s.evaluate(lora_name="invoice_ocr_v1", task_type="ocr", wait=True)
-    extracted = s.predict("./sample_invoice.png", lora_name="invoice_ocr_v1", task_type="ocr")
+    model = s.finetune(lora_name="invoice_ocr_v1", task_type="ocr", epochs=4, wait=True)
+    lora = model.evaluate(wait=True)
+    extracted = model.predict("./sample_invoice.png")
     print("CER:", base["metadata"]["metrics"]["cer"], "->", lora["metadata"]["metrics"]["cer"])
     print("Extracted:", extracted)
 ```
@@ -133,9 +133,9 @@ with client.create_session("EU Policy & Risk Triage", modality="text") as s:
     s.audit(task_type="text-sft")
     s.holdout(ratio=0.2, seed=42)
 
-    s.finetune(lora_name="policy_triage_v1", task_type="text-sft", epochs=4, lr=2e-4, wait=True)
-    eval_res = s.evaluate(lora_name="policy_triage_v1", task_type="text-sft", wait=True)
-    reply = s.predict("Classify the primary regulation for cloud incident reporting within 24h.", lora_name="policy_triage_v1")
+    model = s.finetune(lora_name="policy_triage_v1", task_type="text-sft", epochs=4, lr=2e-4, wait=True)
+    eval_res = model.evaluate(wait=True)
+    reply = model.predict("Classify the primary regulation for cloud incident reporting within 24h.")
     print("Eval Token F1:", eval_res["metadata"]["primaryValue"])
     print("Reply:", reply)
 ```
@@ -161,6 +161,25 @@ with client.create_session("Compliance RAG", modality="text") as s:
     )
     print("Sources:", hits)
     print("Answer:", answer)
+```
+
+### 6. Use Deployed Text LoRA Adapters with the OpenAI SDK
+
+AlphaDeep exposes an OpenAI-compatible `/api/v1/chat/completions` and `/api/v1/models` endpoint (`model="<session_id>/<lora_name>"`), so you can drop any deployed Gemma 4 LoRA adapter straight into the `openai` SDK, LangChain, or LlamaIndex:
+
+```python
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://agent.alphadeep.ai/api/v1",
+    api_key="ad_YOUR_TOKEN_HERE",
+)
+
+resp = client.chat.completions.create(
+    model="<session_id>/policy_triage_v1",
+    messages=[{"role": "user", "content": "Summarize NIS2 incident notification deadlines."}],
+)
+print(resp.choices[0].message.content)
 ```
 
 ---

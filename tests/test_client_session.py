@@ -88,11 +88,17 @@ def test_context_managers_and_workflow(monkeypatch: pytest.MonkeyPatch, tmp_path
                 on_progress=lambda j: seen_progress.append(j["progress"]),
             )
             assert res["status"] == "completed"
+            assert res.lora_name == "signs_v1"
+            assert res.uri == "alphadeep://sessions/sess16char000001/adapters/signs_v1"
             assert seen_progress == [45, 100]
 
-            pred = s.predict(img_dir / "a.jpg", lora_name="signs_v1", classes=["stop"])
+            # Stateful Adapter handle delegates evaluate/deploy/predict without repeating lora_name
+            eval_res = res.evaluate(wait=True)
+            assert eval_res == {"ok": True}
+            res.deploy()
+            pred = res.predict(img_dir / "a.jpg", classes=["stop"])
             assert pred["predictions"] == ["stop"]
-            assert any(c[0] == "predict" and "image_base64" in c[1] for c in calls)
+            assert any(c[0] == "predict" and c[1].get("lora_name") == "signs_v1" and "image_base64" in c[1] for c in calls)
 
 
 async def _noop() -> None:
