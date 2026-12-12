@@ -12,7 +12,14 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/python-%3E%3D3.10-blue.svg" alt="Python >= 3.10" />
   <a href="https://alphadeep.ai/examples"><img src="https://img.shields.io/badge/examples-live%20gallery-success.svg" alt="Live Examples" /></a>
+  <a href="https://colab.research.google.com/github/alphadeepai/alphadeep/blob/main/examples/fruit_vegetable_detection.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab" /></a>
 </p>
+
+## Interactive Notebook
+
+Try the **Fruit & Vegetable Object Detection** walkthrough in Google Colab (based on the live [AlphaDeep example session](https://agent.alphadeep.ai/share/e9bff2bf-2b62-4e0b-b101-e970685ff5f6)):
+
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/alphadeepai/alphadeep/blob/main/examples/fruit_vegetable_detection.ipynb) — [`examples/fruit_vegetable_detection.ipynb`](examples/fruit_vegetable_detection.ipynb)
 
 ---
 

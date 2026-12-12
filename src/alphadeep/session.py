@@ -88,21 +88,29 @@ class AsyncSession:
         self,
         paths: str | Path | Sequence[str | Path],
         *,
-        batch_size: int = 50,
+        batch_size: int = 10,
+        max_batch_bytes: int = 15 * 1024 * 1024,
     ) -> dict[str, Any]:
         """Upload local files or directories via `POST /api/v1/sessions/{id}/upload`.
 
         Supports images, `.jsonl`/`.csv` text datasets, and `.pdf`/`.md`/`.txt` documents.
+        Automatically chunks by both `batch_size` and `max_batch_bytes` (15 MiB default).
 
         Args:
             paths: A file path, directory (scanned recursively), glob pattern, or sequence of paths.
-            batch_size: Maximum number of files uploaded per multipart request (default `50`).
+            batch_size: Maximum number of files uploaded per multipart request (default `10`).
+            max_batch_bytes: Maximum total file bytes per multipart request (default `15 MiB`).
 
         Returns:
             Dict with `sessionId`, `uploaded` file count, and uploaded `files` metadata.
         """
         files = _expand_upload_paths(paths)
-        return await self._client.upload_multipart(self.id, files, batch_size=batch_size)
+        return await self._client.upload_multipart(
+            self.id,
+            files,
+            batch_size=batch_size,
+            max_batch_bytes=max_batch_bytes,
+        )
 
     async def import_hf(
         self,
@@ -728,9 +736,17 @@ class Session:
         """Invoke any MCP tool scoped to this session. See `AsyncSession.call_tool`."""
         return self._client._run(self._async.call_tool(name, **kwargs))
 
-    def upload(self, paths: str | Path | Sequence[str | Path], *, batch_size: int = 50) -> dict[str, Any]:
+    def upload(
+        self,
+        paths: str | Path | Sequence[str | Path],
+        *,
+        batch_size: int = 10,
+        max_batch_bytes: int = 15 * 1024 * 1024,
+    ) -> dict[str, Any]:
         """Upload local files or directories via `POST /api/v1/sessions/{id}/upload`."""
-        return self._client._run(self._async.upload(paths, batch_size=batch_size))
+        return self._client._run(
+            self._async.upload(paths, batch_size=batch_size, max_batch_bytes=max_batch_bytes)
+        )
 
     def import_hf(self, dataset_id: str, **kwargs: Any) -> Any:
         """Import images or text rows from Hugging Face. See `AsyncSession.import_hf`."""

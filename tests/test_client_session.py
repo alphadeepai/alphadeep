@@ -97,3 +97,29 @@ def test_context_managers_and_workflow(monkeypatch: pytest.MonkeyPatch, tmp_path
 
 async def _noop() -> None:
     return None
+
+
+def test_upload_chunks_by_max_batch_bytes(tmp_path: Path) -> None:
+    d = tmp_path / "big"
+    d.mkdir()
+    for idx in range(5):
+        (d / f"img_{idx}.jpg").write_bytes(b"x" * 600)
+
+    batches_seen: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        # Count multipart parts in request body
+        batches_seen.append(request.content.count(b'name="files"'))
+        return httpx.Response(200, json={"uploaded": 1, "files": [{"name": "ok.jpg"}]})
+
+    with AlphaDeepClient(api_key="ad_test", base_url="http://localhost:3000") as client:
+        client._async._http_client = httpx.AsyncClient(
+            base_url="http://localhost:3000",
+            headers={"Authorization": "Bearer ad_test"},
+            transport=httpx.MockTransport(handler),
+        )
+        with client.session("sess_chunk") as s:
+            # 1000 byte cap fits 1 file (600B) per request, not 2 (1200B)
+            res = s.upload(d, batch_size=10, max_batch_bytes=1000)
+            assert res["uploaded"] == 5
+            assert batches_seen == [1, 1, 1, 1, 1]

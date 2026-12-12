@@ -234,7 +234,7 @@ def data_import_hf(
 def data_upload(
     session_id: str = typer.Argument(...),
     paths: list[Path] = typer.Argument(..., help="Files or directories to upload"),
-    batch_size: int = typer.Option(50, "--batch-size"),
+    batch_size: int = typer.Option(10, "--batch-size"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """Upload local files or directories via multipart API."""

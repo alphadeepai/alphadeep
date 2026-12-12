@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "alphadeep"
-version = "0.1.1"
+version = "0.1.2"
 description = "Official Python SDK and CLI for AlphaDeep (MCP-powered ML training, evaluation, and inference)"
 readme = "README.md"
 requires-python = ">=3.10"

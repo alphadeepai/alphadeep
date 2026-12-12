@@ -286,14 +286,20 @@ class AsyncAlphaDeepClient:
         session_id: str,
         file_paths: list[Path],
         *,
-        batch_size: int = 50,
+        batch_size: int = 10,
+        max_batch_bytes: int = 15 * 1024 * 1024,
     ) -> dict[str, Any]:
         """Upload files directly via `POST /api/v1/sessions/{sessionId}/upload`.
+
+        Automatically packs files into batches respecting both `batch_size` and
+        `max_batch_bytes` (15 MB default) to stay safely under Cloud Run's 32 MB
+        request body limit.
 
         Args:
             session_id: Target AlphaDeep session ID.
             file_paths: List of local file `Path` objects to upload.
-            batch_size: Number of files per multipart HTTP request (default `50`).
+            batch_size: Maximum number of files per multipart HTTP request (default `10`).
+            max_batch_bytes: Maximum total payload bytes per request (default `15 MiB`).
 
         Returns:
             Summary dict with `sessionId`, `uploaded` count, and `files` metadata.
@@ -301,8 +307,25 @@ class AsyncAlphaDeepClient:
         http = self._get_upload_http_client()
         all_uploaded: list[dict[str, Any]] = []
 
-        for i in range(0, len(file_paths), batch_size):
-            batch = file_paths[i : i + batch_size]
+        batches: list[list[Path]] = []
+        current_batch: list[Path] = []
+        current_bytes = 0
+
+        for p in file_paths:
+            size = p.stat().st_size
+            if current_batch and (
+                len(current_batch) >= batch_size or current_bytes + size > max_batch_bytes
+            ):
+                batches.append(current_batch)
+                current_batch = []
+                current_bytes = 0
+            current_batch.append(p)
+            current_bytes += size
+
+        if current_batch:
+            batches.append(current_batch)
+
+        for batch in batches:
             multipart_files = []
             for p in batch:
                 mime, _ = mimetypes.guess_type(p.name)
