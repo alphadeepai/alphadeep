@@ -62,7 +62,25 @@ def _raise_for_http_error(resp: httpx.Response) -> None:
 
 
 class AsyncAlphaDeepClient:
-    """Asynchronous MCP-powered client for AlphaDeep."""
+    """Asynchronous MCP-powered client for AlphaDeep.
+
+    Connects to AlphaDeep's Streamable HTTP MCP endpoint (`/api/mcp`) and
+    high-speed multipart upload API (`/api/v1/sessions/:id/upload`).
+
+    Args:
+        api_key: AlphaDeep API token (`ad_...`). If omitted, resolves from
+            `ALPHADEEP_API_TOKEN` or the OS config file (`credentials.json`).
+        base_url: Base URL of the AlphaDeep server. Defaults to
+            `ALPHADEEP_BASE_URL` or `https://agent.alphadeep.ai`.
+        timeout: HTTP request timeout in seconds (default `120.0`).
+
+    Example:
+        ```python
+        async with AsyncAlphaDeepClient() as client:
+            async with await client.create_session("My Detector", modality="vision") as s:
+                await s.import_hf("Francesco/road-signs-6ih4y", limit=80)
+        ```
+    """
 
     def __init__(
         self,
@@ -85,6 +103,7 @@ class AsyncAlphaDeepClient:
         await self.aclose()
 
     async def aclose(self) -> None:
+        """Close underlying HTTP connections."""
         if self._http_client is not None:
             await self._http_client.aclose()
             self._http_client = None
@@ -121,20 +140,53 @@ class AsyncAlphaDeepClient:
     # --- Generic MCP Primitives ---
 
     async def list_tools(self) -> list[dict[str, Any]]:
-        """List all tools dynamically exposed by the AlphaDeep MCP server."""
+        """List all tools dynamically exposed by the AlphaDeep MCP server.
+
+        Returns:
+            List of MCP tool definitions with `name`, `description`, `inputSchema`,
+            and `annotations`.
+        """
         res = await self._run_mcp(lambda s: s.list_tools())
         return [t.model_dump() for t in res.tools]
 
     async def call_tool(self, name: str, **arguments: Any) -> Any:
-        """Invoke any MCP tool by name with keyword arguments."""
+        """Invoke any AlphaDeep MCP tool by name with keyword arguments.
+
+        Args:
+            name: Exact MCP tool name (e.g., `"create_session"`, `"audit_dataset"`).
+            **arguments: Tool-specific input arguments matching its JSON Schema.
+
+        Returns:
+            Parsed JSON dict/list returned by the tool, or plain text if non-JSON.
+
+        Raises:
+            AlphaDeepAuthError: If the API token is invalid or lacks session access.
+            AlphaDeepQuotaError: If compute credits are exhausted (HTTP 429).
+            AlphaDeepToolError: If the tool returns an execution error (`isError=True`).
+        """
         res = await self._run_mcp(lambda s: s.call_tool(name, arguments=arguments))
         return _parse_tool_result(res)
 
     async def list_resources(self) -> list[dict[str, Any]]:
+        """List static MCP resources exposed by AlphaDeep.
+
+        Returns:
+            List of resource descriptors (`uri`, `name`, `description`, `mimeType`).
+        """
         res = await self._run_mcp(lambda s: s.list_resources())
         return [r.model_dump() for r in res.resources]
 
     async def read_resource(self, uri: str) -> Any:
+        """Read an AlphaDeep MCP resource by URI.
+
+        Args:
+            uri: Resource URI, e.g. `"alphadeep://sessions"`,
+                `"alphadeep://sessions/{sessionId}/files"`, or
+                `"alphadeep://sessions/{sessionId}/jobs/{jobId}"`.
+
+        Returns:
+            Parsed JSON payload or raw text content.
+        """
         res = await self._run_mcp(lambda s: s.read_resource(uri))
         contents = getattr(res, "contents", []) or []
         if not contents:
@@ -150,7 +202,17 @@ class AsyncAlphaDeepClient:
     # --- High-Level Workspace & Dataset Helpers ---
 
     async def create_session(self, title: str | None = None, modality: str | None = None) -> AsyncSession:
-        """Create a new AlphaDeep workspace session (visible in the web UI sidebar)."""
+        """Create a new AlphaDeep workspace session owned by the authenticated user.
+
+        The created session immediately appears in the AlphaDeep web UI sidebar.
+
+        Args:
+            title: Optional human-readable title for the new session.
+            modality: Optional initial session modality (`"vision"` or `"text"`).
+
+        Returns:
+            An `AsyncSession` instance bound to the newly created `session_id`.
+        """
         args: dict[str, Any] = {}
         if title is not None:
             args["title"] = title
@@ -166,14 +228,36 @@ class AsyncAlphaDeepClient:
         )
 
     def session(self, session_id: str) -> AsyncSession:
-        """Bind to an existing AlphaDeep session ID."""
+        """Bind to an existing AlphaDeep session ID without creating a new session.
+
+        Args:
+            session_id: Existing 16-character or UUID AlphaDeep session ID.
+
+        Returns:
+            An `AsyncSession` bound to `session_id`.
+        """
         return AsyncSession(self, session_id)
 
     async def list_sessions(self, limit: int = 20) -> list[dict[str, Any]]:
+        """List AlphaDeep sessions owned by the authenticated user.
+
+        Includes sessions created via both MCP/SDK and the AlphaDeep web UI.
+
+        Args:
+            limit: Maximum number of sessions to return (default `20`, max `100`).
+
+        Returns:
+            List of session summaries (`session_id`, `title`, `modality`, `web_url`, `created_at`).
+        """
         data = await self.call_tool("list_sessions", limit=limit)
         return data.get("sessions", []) if isinstance(data, dict) else data
 
     async def list_public_datasets(self) -> list[dict[str, Any]]:
+        """List all available built-in public sample datasets and their descriptions.
+
+        Returns:
+            List of public dataset descriptors (`name`, `description`, etc.).
+        """
         data = await self.call_tool("list_public_datasets")
         return data.get("datasets", []) if isinstance(data, dict) else data
 
@@ -184,6 +268,17 @@ class AsyncAlphaDeepClient:
         modality: str = "image",
         limit: int = 10,
     ) -> Any:
+        """Search the Hugging Face Hub for datasets matching a query.
+
+        Args:
+            query: Search query terms (e.g., `"planes"`, `"solar panels"`, `"customer support"`).
+            modality: Dataset modality filter (`"image"`, `"text"`, `"any"`).
+                Pass `"text"` when searching for LLM / `text-sft` datasets.
+            limit: Maximum number of dataset results to return (max `20`, default `10`).
+
+        Returns:
+            Search results with dataset IDs, descriptions, and download counts.
+        """
         return await self.call_tool("search_huggingface_datasets", query=query, modality=modality, limit=limit)
 
     async def upload_multipart(
@@ -193,7 +288,16 @@ class AsyncAlphaDeepClient:
         *,
         batch_size: int = 50,
     ) -> dict[str, Any]:
-        """Upload files directly via `POST /api/v1/sessions/{sessionId}/upload`."""
+        """Upload files directly via `POST /api/v1/sessions/{sessionId}/upload`.
+
+        Args:
+            session_id: Target AlphaDeep session ID.
+            file_paths: List of local file `Path` objects to upload.
+            batch_size: Number of files per multipart HTTP request (default `50`).
+
+        Returns:
+            Summary dict with `sessionId`, `uploaded` count, and `files` metadata.
+        """
         http = self._get_upload_http_client()
         all_uploaded: list[dict[str, Any]] = []
 
@@ -217,7 +321,22 @@ class AsyncAlphaDeepClient:
 
 
 class AlphaDeepClient:
-    """Synchronous MCP-powered client for AlphaDeep (safe in scripts, CLI, and Jupyter)."""
+    """Synchronous MCP-powered client for AlphaDeep (safe in scripts, CLI, and Jupyter).
+
+    Args:
+        api_key: AlphaDeep API token (`ad_...`). If omitted, resolves from
+            `ALPHADEEP_API_TOKEN` or the OS config file (`credentials.json`).
+        base_url: Base URL of the AlphaDeep server. Defaults to
+            `ALPHADEEP_BASE_URL` or `https://agent.alphadeep.ai`.
+        timeout: HTTP request timeout in seconds (default `120.0`).
+
+    Example:
+        ```python
+        client = AlphaDeepClient()
+        with client.create_session("Road Signs", modality="vision") as s:
+            s.import_hf("Francesco/road-signs-6ih4y", limit=80)
+        ```
+    """
 
     def __init__(
         self,
@@ -244,6 +363,7 @@ class AlphaDeepClient:
         self.close()
 
     def close(self) -> None:
+        """Close HTTP connections and stop the internal background event loop."""
         if self._loop.is_running():
             try:
                 self._run(self._async.aclose())
@@ -252,29 +372,82 @@ class AlphaDeepClient:
                 self._thread.join(timeout=2.0)
 
     def list_tools(self) -> list[dict[str, Any]]:
+        """List all tools dynamically exposed by the AlphaDeep MCP server.
+
+        Returns:
+            List of MCP tool definitions with `name`, `description`, `inputSchema`,
+            and `annotations`.
+        """
         return self._run(self._async.list_tools())
 
     def call_tool(self, name: str, **arguments: Any) -> Any:
+        """Invoke any AlphaDeep MCP tool by name with keyword arguments.
+
+        Args:
+            name: Exact MCP tool name (e.g., `"create_session"`, `"audit_dataset"`).
+            **arguments: Tool-specific input arguments matching its JSON Schema.
+
+        Returns:
+            Parsed JSON dict/list returned by the tool, or plain text if non-JSON.
+        """
         return self._run(self._async.call_tool(name, **arguments))
 
     def list_resources(self) -> list[dict[str, Any]]:
+        """List static MCP resources exposed by AlphaDeep."""
         return self._run(self._async.list_resources())
 
     def read_resource(self, uri: str) -> Any:
+        """Read an AlphaDeep MCP resource by URI."""
         return self._run(self._async.read_resource(uri))
 
     def create_session(self, title: str | None = None, modality: str | None = None) -> Session:
+        """Create a new AlphaDeep workspace session owned by the authenticated user.
+
+        Args:
+            title: Optional human-readable title for the new session.
+            modality: Optional initial session modality (`"vision"` or `"text"`).
+
+        Returns:
+            A `Session` instance (context-manager compatible) bound to the new `session_id`.
+        """
         async_sess = self._run(self._async.create_session(title=title, modality=modality))
         return Session(self, async_sess)
 
     def session(self, session_id: str) -> Session:
+        """Bind to an existing AlphaDeep session ID.
+
+        Args:
+            session_id: Existing 16-character or UUID AlphaDeep session ID.
+
+        Returns:
+            A `Session` bound to `session_id`.
+        """
         return Session(self, self._async.session(session_id))
 
     def list_sessions(self, limit: int = 20) -> list[dict[str, Any]]:
+        """List AlphaDeep sessions owned by the authenticated user.
+
+        Args:
+            limit: Maximum number of sessions to return (default `20`, max `100`).
+
+        Returns:
+            List of session summaries (`session_id`, `title`, `modality`, `web_url`, `created_at`).
+        """
         return self._run(self._async.list_sessions(limit=limit))
 
     def list_public_datasets(self) -> list[dict[str, Any]]:
+        """List all available built-in public sample datasets and their descriptions."""
         return self._run(self._async.list_public_datasets())
 
     def search_huggingface(self, query: str, *, modality: str = "image", limit: int = 10) -> Any:
+        """Search the Hugging Face Hub for datasets matching a query.
+
+        Args:
+            query: Search query terms (e.g., `"planes"`, `"solar panels"`, `"customer support"`).
+            modality: Dataset modality filter (`"image"`, `"text"`, `"any"`).
+            limit: Maximum number of dataset results to return (max `20`, default `10`).
+
+        Returns:
+            Search results with dataset IDs, descriptions, and download counts.
+        """
         return self._run(self._async.search_huggingface(query, modality=modality, limit=limit))

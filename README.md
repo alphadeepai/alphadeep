@@ -38,7 +38,7 @@ export ALPHADEEP_API_TOKEN=ad_YOUR_TOKEN_HERE
 
 ## Examples
 
-### 1. Civic Infrastructure Object Detection (Base vs. Fine-Tuned LoRA)
+### 1. Object Detection (Base vs. Fine-Tuned LoRA)
 
 Create a workspace session with context-manager syntax (`with client.create_session(...) as s:`), reserve a deterministic 20% holdout split, benchmark `zero_adapter`, fine-tune a custom detector, and deploy:
 
