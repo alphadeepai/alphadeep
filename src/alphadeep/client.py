@@ -52,13 +52,22 @@ def _parse_tool_result(result: Any) -> Any:
     return parsed
 
 
-def _raise_for_http_error(resp: httpx.Response) -> None:
-    if resp.status_code in (401, 403):
-        raise AlphaDeepAuthError(f"Authentication failed ({resp.status_code}): {resp.text}", status_code=resp.status_code)
-    if resp.status_code == 429:
-        raise AlphaDeepQuotaError(f"Quota exceeded (429): {resp.text}", status_code=429)
-    if resp.status_code >= 400:
-        raise AlphaDeepError(f"HTTP {resp.status_code}: {resp.text}", status_code=resp.status_code)
+def _unwrap_exception(exc: BaseException) -> BaseException:
+    """Recursively unwrap anyio/asyncio BaseExceptionGroup to surface the root cause."""
+    while hasattr(exc, "exceptions") and getattr(exc, "exceptions", None):
+        exc = exc.exceptions[0]
+    return exc
+
+
+def _raise_for_http_error(resp: Any) -> None:
+    status_code = getattr(resp, "status_code", 500)
+    text = getattr(resp, "text", str(resp))
+    if status_code in (401, 403):
+        raise AlphaDeepAuthError(f"Authentication failed ({status_code}): {text}", status_code=status_code)
+    if status_code == 429:
+        raise AlphaDeepQuotaError(f"Quota exceeded (429): {text}", status_code=429)
+    if status_code >= 400:
+        raise AlphaDeepError(f"HTTP {status_code}: {text}", status_code=status_code)
 
 
 class AsyncAlphaDeepClient:
@@ -129,13 +138,25 @@ class AsyncAlphaDeepClient:
                 return await fn(mcp_session)
         except AlphaDeepError:
             raise
-        except httpx.HTTPStatusError as exc:
-            _raise_for_http_error(exc.response)
-        except Exception as exc:
-            msg = str(exc)
+        except BaseException as exc:  # noqa: BLE001 — unwrap anyio BaseExceptionGroup
+            root = _unwrap_exception(exc)
+            if isinstance(root, AlphaDeepError):
+                raise root from None
+            resp = getattr(root, "response", None)
+            if resp is not None and hasattr(resp, "status_code"):
+                _raise_for_http_error(resp)
+            msg = str(root)
             if "401" in msg or "403" in msg or "Unauthorized" in msg:
-                raise AlphaDeepAuthError(msg) from exc
-            raise
+                raise AlphaDeepAuthError(
+                    f"Authentication failed: {msg}. Check your ALPHADEEP_API_TOKEN.",
+                    status_code=401,
+                ) from None
+            if "Server returned an error response" in msg or "MCPError" in type(root).__name__:
+                raise AlphaDeepError(
+                    f"MCP request failed: {msg} (verify your API token and server URL {self.mcp_url})",
+                    details=repr(root),
+                ) from None
+            raise root from None
 
     # --- Generic MCP Primitives ---
 

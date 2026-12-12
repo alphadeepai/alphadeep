@@ -9,8 +9,14 @@ from typing import Any
 import httpx
 import pytest
 
-from alphadeep import AlphaDeepClient, AlphaDeepQuotaError, AlphaDeepToolError
-from alphadeep.client import _parse_tool_result
+from alphadeep import (
+    AlphaDeepAuthError,
+    AlphaDeepClient,
+    AlphaDeepError,
+    AlphaDeepQuotaError,
+    AlphaDeepToolError,
+)
+from alphadeep.client import _parse_tool_result, _unwrap_exception
 
 
 class _FakeToolResult:
@@ -129,3 +135,15 @@ def test_upload_chunks_by_max_batch_bytes(tmp_path: Path) -> None:
             res = s.upload(d, batch_size=10, max_batch_bytes=1000)
             assert res["uploaded"] == 5
             assert batches_seen == [1, 1, 1, 1, 1]
+
+
+def test_unwrap_exception_group_surfaces_root_error() -> None:
+    class _FakeGroup(Exception):
+        def __init__(self, exceptions: list[BaseException]) -> None:
+            super().__init__("TaskGroup error")
+            self.exceptions = exceptions
+
+    inner = AlphaDeepAuthError("Invalid token", status_code=401)
+    grouped = _FakeGroup([_FakeGroup([inner])])
+    assert _unwrap_exception(grouped) is inner
+    assert isinstance(AlphaDeepError("x"), Exception)
